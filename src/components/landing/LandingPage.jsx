@@ -57,11 +57,11 @@ function LandingFooter() {
 			<div className={styles.footerPuzzleNumber}>No. {puzzleNumber}</div>
 			<a
 				className={styles.portfolioLink}
-				href="https://nikhilnathwani.com"
+				href="https://niknathwani.com"
 				target="_blank"
 				rel="noopener noreferrer"
 			>
-				nikhilnathwani.com
+				niknathwani.com
 			</a>
 		</footer>
 	);
