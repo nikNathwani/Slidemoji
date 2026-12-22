@@ -60,8 +60,10 @@ service cloud.firestore {
 			allow read: if isOwner(userId);
       
 			// Create: User can only create their own document (on first sign-in)
+			// New docs can't start out premium; only the Stripe webhook grants it
 			allow create: if isOwner(userId) && 
-											 isValidUserDoc(userId);
+											 isValidUserDoc(userId) &&
+											 request.resource.data.get('isPremium', false) == false;
       
 			// Update: User can only update their own document
 			// Also prevent changing the uid field, createdAt, or self-granting premium
