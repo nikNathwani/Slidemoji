@@ -154,29 +154,6 @@ export default async function handler(req, res) {
 			.json({ error: "Firebase Admin initialization failed" });
 	}
 
-	// Stripe explicitly documents at-least-once delivery — the same event can
-	// arrive more than once (e.g. if our response is slow and Stripe times out
-	// waiting for it). doc.create() is atomic and throws ALREADY_EXISTS if this
-	// event.id was already recorded, so this dedup check itself can't race.
-	try {
-		await db.collection("processedStripeEvents").doc(event.id).create({
-			type: event.type,
-			processedAt: new Date().toISOString(),
-		});
-	} catch (err) {
-		if (err.code === 6) {
-			console.log(
-				`[stripe-webhook] Duplicate event ${event.id}, skipping`,
-			);
-			return res.status(200).json({ received: true, duplicate: true });
-		}
-		console.error(
-			"[stripe-webhook] Failed to record processed event:",
-			err.message,
-		);
-		return res.status(500).json({ error: "Failed to record event" });
-	}
-
 	if (event.type === "checkout.session.completed") {
 		const session = event.data.object;
 		const firebaseUid = session.metadata?.firebaseUid;
@@ -191,17 +168,39 @@ export default async function handler(req, res) {
 				.json({ error: "Missing firebaseUid in session metadata" });
 		}
 
+		// Stripe can deliver the same event more than once, and retries whenever
+		// we return an error. Recording the event and granting premium happen in
+		// one atomic batch: either both are saved or neither is. So a failed grant
+		// never leaves the event marked as handled, and Stripe's retry can finish
+		// the job. create() fails with ALREADY_EXISTS if event.id was recorded by
+		// an earlier delivery, which makes duplicates safe to skip.
+		const now = new Date().toISOString();
+		const batch = db.batch();
+		batch.create(db.collection("processedStripeEvents").doc(event.id), {
+			type: event.type,
+			processedAt: now,
+		});
+		batch.update(db.collection("users").doc(firebaseUid), {
+			isPremium: true,
+			premiumGrantedAt: now,
+		});
+
 		try {
-			await db.collection("users").doc(firebaseUid).update({
-				isPremium: true,
-				premiumGrantedAt: new Date().toISOString(),
-			});
+			await batch.commit();
 			console.log(
 				`[stripe-webhook] ✅ Premium granted to user ${firebaseUid}`,
 			);
 		} catch (err) {
+			if (err.code === 6) {
+				console.log(
+					`[stripe-webhook] Duplicate event ${event.id}, skipping`,
+				);
+				return res
+					.status(200)
+					.json({ received: true, duplicate: true });
+			}
 			console.error(
-				"[stripe-webhook] Firestore update failed:",
+				"[stripe-webhook] Failed to grant premium:",
 				err.message,
 			);
 			return res
