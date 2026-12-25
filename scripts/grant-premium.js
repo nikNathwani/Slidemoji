@@ -5,13 +5,10 @@
  * Usage:
  *   node scripts/grant-premium.js <uid> [--revoke]
  *
- * Requires a service account key exported from Firebase Console:
- *   Project settings → Service accounts → Generate new private key → save as
- *   scripts/service-account-key.json   (already git-ignored)
+ * Uses the Firebase login in .env.local, so it changes the real database.
+ * If that's missing, run scripts/import-firebase-key.js first.
  */
-import { readFileSync } from "fs";
-import { cert, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { getAdminDb } from "../server/firebaseAdmin.js";
 
 const uid = process.argv[2];
 const revoke = process.argv.includes("--revoke");
@@ -21,21 +18,8 @@ if (!uid) {
 	process.exit(1);
 }
 
-const keyPath = new URL("./service-account-key.json", import.meta.url).pathname;
-
-let serviceAccount;
-try {
-	serviceAccount = JSON.parse(readFileSync(keyPath, "utf8"));
-} catch {
-	console.error(
-		"Could not read scripts/service-account-key.json\n" +
-			"Download it from Firebase Console → Project settings → Service accounts → Generate new private key",
-	);
-	process.exit(1);
-}
-
-initializeApp({ credential: cert(serviceAccount) });
-const db = getFirestore();
+process.loadEnvFile(new URL("../.env.local", import.meta.url));
+const db = getAdminDb();
 
 const isPremium = !revoke;
 const batch = db.batch();
