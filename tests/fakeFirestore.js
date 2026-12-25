@@ -24,6 +24,10 @@ export function createFakeFirestore() {
 			}
 		}
 		for (const { op, path, data } of writes) {
+			if (op === "delete") {
+				docs.delete(path);
+				continue;
+			}
 			docs.set(
 				path,
 				op === "update" ? { ...docs.get(path), ...data } : data,
@@ -33,7 +37,14 @@ export function createFakeFirestore() {
 
 	let queue = Promise.resolve();
 	fake.db = {
-		collection: (name) => ({ doc: (id) => ({ path: `${name}/${id}` }) }),
+		collection: (name) => ({
+			doc: (id) => ({ path: `${name}/${id}` }),
+			where: (field, _equals, value) => ({
+				matches: (path) =>
+					path.startsWith(`${name}/`) &&
+					docs.get(path)[field] === value,
+			}),
+		}),
 		runTransaction(run) {
 			const result = queue.then(async () => {
 				const writes = [];
@@ -42,12 +53,20 @@ export function createFakeFirestore() {
 					({ path }, data) =>
 						writes.push({ op, path, data });
 				const value = await run({
-					get: async ({ path }) => snapshot(path),
+					get: async ({ path, matches }) =>
+						matches
+							? {
+									docs: [...docs.keys()]
+										.filter(matches)
+										.map(snapshot),
+								}
+							: snapshot(path),
 					getAll: async (...refs) =>
 						refs.map((r) => snapshot(r.path)),
 					create: write("create"),
 					set: write("set"),
 					update: write("update"),
+					delete: write("delete"),
 				});
 				commit(writes);
 				return value;

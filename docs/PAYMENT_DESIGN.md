@@ -71,6 +71,15 @@ Keep the signature check, and keep recording the event and granting premium in o
 - **Skip the signature check only in local development**, never on a deployed site. The code checks `NODE_ENV`, because `vercel dev` doesn't set `VERCEL_ENV`.
 - **Notice a second payment.** If the user is already premium, record the event with `duplicatePayment: true` and log an error, so it can be refunded by hand. Rule 3 should make this nearly impossible.
 
+### Refunds (webhook)
+
+Refund in Stripe as usual. Stripe then sends `charge.refunded`, and the webhook removes premium and forgets the finished checkout in one write, so the user can buy again. The Stripe webhook settings need that event added.
+
+- **Only full refunds count.** A partial refund changes nothing.
+- **Another payment keeps premium.** If someone paid twice, refunding either payment leaves premium on.
+- **Order doesn't matter.** If the refund message arrives first, the late payment message doesn't grant premium.
+- **Not covered:** a refund that later fails at the bank, or a payment disputed with the bank. Use `scripts/grant-premium.js` for those.
+
 ### Removed
 
 `api/dev-grant-premium.js`. Nothing in the app calls it, and `scripts/grant-premium.js` does the same job. That script's `--revoke` option should also delete the user's checkout record, so a refunded user can buy again.
@@ -79,7 +88,7 @@ Keep the signature check, and keep recording the event and granting premium in o
 
 | Question                                              | Decision                                                                                                                        |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Should a refund remove premium automatically?         | No. Refund in Stripe, then run the script with `--revoke` if wanted.                                                            |
+| Should a refund remove premium automatically?         | Yes, for full refunds. (Changed December 25, 2026; it was a manual step at first.)                                              |
 | Should a double payment be refunded automatically?    | No. Record it and refund by hand; it should almost never happen.                                                                |
 | Should the archive paywall be enforced on the server? | No. Any signed-in player can technically read past puzzles. Moving 200+ puzzles behind a server check isn't worth it at $3.     |
 | Should development get its own database?              | Not now. Closing the two preview paths removes the main danger. Test purchases on previews would still mark real users premium. |
@@ -138,4 +147,4 @@ Someone with the game already open during the deploy will get an error on Unlock
 >
 > Coming back from Stripe doesn't unlock anything. Stripe separately sends my server a signed message. I check the signature and that the money arrived, then grant premium and record the message in one all-or-nothing write. If that fails, Stripe sends it again, and nothing is granted twice.
 >
-> I kept it proportionate: for a $3 purchase, refunds are handled by hand and the archive lock is only in the app. Those were choices, not oversights.
+> I kept it proportionate: for a $3 purchase, I issue refunds by hand in Stripe and the archive lock is only in the app. Those were choices, not oversights.
