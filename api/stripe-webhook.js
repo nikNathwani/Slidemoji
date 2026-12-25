@@ -1,6 +1,5 @@
-import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
 import Stripe from "stripe";
+import { getAdminDb } from "../server/firebaseAdmin.js";
 
 // Vercel/Node.js: disable automatic body parsing so we get the raw bytes.
 // Stripe signature verification REQUIRES the raw unparsed body — if Vercel's
@@ -18,8 +17,9 @@ export const config = {
  * Receives Stripe events and updates Firestore accordingly.
  * Must receive the raw (unparsed) request body for signature verification.
  *
- * Handled events:
- *   checkout.session.completed → sets isPremium: true on the user doc
+ * Sets isPremium: true on the user doc once the money has arrived:
+ *   checkout.session.completed               → paid straight away
+ *   checkout.session.async_payment_succeeded → a slower payment method cleared
  *
  * Environment variables required (server-side only, never prefix with VITE_):
  *   STRIPE_SECRET_KEY
@@ -29,23 +29,10 @@ export const config = {
  *   FIREBASE_PRIVATE_KEY      — include the full key with literal \n newlines
  */
 
-// Initialize Firebase Admin once per cold start (Vercel reuses instances)
-function getAdminDb() {
-	if (getApps().length === 0) {
-		initializeApp({
-			credential: cert({
-				projectId: process.env.FIREBASE_PROJECT_ID,
-				clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-				// Vercel stores private keys with escaped newlines; unescape them
-				privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(
-					/\\n/g,
-					"\n",
-				),
-			}),
-		});
-	}
-	return getFirestore();
-}
+const PAYMENT_EVENTS = [
+	"checkout.session.completed",
+	"checkout.session.async_payment_succeeded",
+];
 
 // Vercel's Node.js runtime does not pre-parse the body for serverless functions,
 // so we can read the raw bytes directly from the request stream — exactly what
@@ -92,20 +79,14 @@ export default async function handler(req, res) {
 	const signature = req.headers["stripe-signature"];
 	console.log("[stripe-webhook] Signature header present:", !!signature);
 
-	// In test/dev mode with an empty raw body (can happen when vercel dev
-	// pre-parses the request), fall back to req.body directly and skip
-	// signature verification. This is safe locally — you are the one
-	// generating the test events via `stripe listen`. In production, the raw
-	// body is always present and verification is always enforced.
-	const isTestMode = process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_");
+	// `vercel dev` may parse the body before we can read the raw bytes, and
+	// `stripe listen` changes its signing secret on every login, so local
+	// development skips the signature check. Deployed code never does, previews
+	// included: they share the live site's database.
+	const isLocalDev = process.env.NODE_ENV === "development";
 
 	let event;
-	if (isTestMode) {
-		// In test/dev mode skip signature verification entirely.
-		// The stripe listen tunnel already authenticates the connection to your
-		// Stripe account — a second HMAC check adds no real security locally,
-		// and would break every time stripe login regenerates the signing secret.
-		// In production (live key) verification is always enforced below.
+	if (isLocalDev) {
 		try {
 			event =
 				rawBody.length > 0 ? JSON.parse(rawBody.toString()) : req.body;
@@ -154,62 +135,83 @@ export default async function handler(req, res) {
 			.json({ error: "Firebase Admin initialization failed" });
 	}
 
-	if (event.type === "checkout.session.completed") {
-		const session = event.data.object;
-		const firebaseUid = session.metadata?.firebaseUid;
-		console.log("[stripe-webhook] firebaseUid from metadata:", firebaseUid);
+	if (!PAYMENT_EVENTS.includes(event.type)) {
+		console.log("[stripe-webhook] Unhandled event type:", event.type);
+		return res.status(200).json({ received: true });
+	}
 
-		if (!firebaseUid) {
-			console.error(
-				"[stripe-webhook] Missing firebaseUid in session metadata",
+	const session = event.data.object;
+	if (session.payment_status !== "paid") {
+		// Checkout is finished but the money hasn't arrived. Stripe sends
+		// async_payment_succeeded if it does.
+		console.log("[stripe-webhook] Not paid yet:", session.id);
+		return res.status(200).json({ received: true });
+	}
+
+	const firebaseUid = session.metadata?.firebaseUid;
+	if (!firebaseUid) {
+		console.error(
+			"[stripe-webhook] Missing firebaseUid in session metadata",
+		);
+		return res
+			.status(400)
+			.json({ error: "Missing firebaseUid in session metadata" });
+	}
+
+	try {
+		const outcome = await recordPayment(db, event, firebaseUid);
+		if (outcome === "already-handled") {
+			console.log(
+				`[stripe-webhook] Duplicate event ${event.id}, skipping`,
 			);
-			return res
-				.status(400)
-				.json({ error: "Missing firebaseUid in session metadata" });
+			return res.status(200).json({ received: true, duplicate: true });
 		}
-
-		// Stripe can deliver the same event more than once, and retries whenever
-		// we return an error. Recording the event and granting premium happen in
-		// one atomic batch: either both are saved or neither is. So a failed grant
-		// never leaves the event marked as handled, and Stripe's retry can finish
-		// the job. create() fails with ALREADY_EXISTS if event.id was recorded by
-		// an earlier delivery, which makes duplicates safe to skip.
-		const now = new Date().toISOString();
-		const batch = db.batch();
-		batch.create(db.collection("processedStripeEvents").doc(event.id), {
-			type: event.type,
-			processedAt: now,
-		});
-		batch.update(db.collection("users").doc(firebaseUid), {
-			isPremium: true,
-			premiumGrantedAt: now,
-		});
-
-		try {
-			await batch.commit();
+		if (outcome === "paid-twice") {
+			console.error(
+				`[stripe-webhook] ${firebaseUid} already had premium. Refund ${session.id} in Stripe.`,
+			);
+		} else {
 			console.log(
 				`[stripe-webhook] ✅ Premium granted to user ${firebaseUid}`,
 			);
-		} catch (err) {
-			if (err.code === 6) {
-				console.log(
-					`[stripe-webhook] Duplicate event ${event.id}, skipping`,
-				);
-				return res
-					.status(200)
-					.json({ received: true, duplicate: true });
-			}
-			console.error(
-				"[stripe-webhook] Failed to grant premium:",
-				err.message,
-			);
-			return res
-				.status(500)
-				.json({ error: "Failed to update user record" });
 		}
-	} else {
-		console.log("[stripe-webhook] Unhandled event type:", event.type);
+		return res.status(200).json({ received: true });
+	} catch (err) {
+		// A non-2xx reply makes Stripe send the event again.
+		console.error("[stripe-webhook] Failed to grant premium:", err.message);
+		return res.status(500).json({ error: "Failed to update user record" });
 	}
+}
 
-	return res.status(200).json({ received: true });
+/**
+ * Records the event and grants premium in one transaction: either both are
+ * saved or neither is. So a failed grant never leaves the event marked as
+ * handled, Stripe's retry can finish the job, and an event that was already
+ * recorded is safe to skip.
+ */
+function recordPayment(db, event, uid) {
+	const eventRef = db.collection("processedStripeEvents").doc(event.id);
+	const userRef = db.collection("users").doc(uid);
+
+	return db.runTransaction(async (tx) => {
+		const [handled, user] = await tx.getAll(eventRef, userRef);
+		if (handled.exists) return "already-handled";
+		if (!user.exists) throw new Error(`No user record for ${uid}`);
+
+		const now = new Date().toISOString();
+		const record = {
+			type: event.type,
+			processedAt: now,
+			uid,
+			sessionId: event.data.object.id,
+		};
+
+		if (user.data().isPremium === true) {
+			tx.create(eventRef, { ...record, duplicatePayment: true });
+			return "paid-twice";
+		}
+		tx.create(eventRef, record);
+		tx.update(userRef, { isPremium: true, premiumGrantedAt: now });
+		return "granted";
+	});
 }

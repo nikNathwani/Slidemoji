@@ -7,7 +7,7 @@ import tseslint from "typescript-eslint";
 import { defineConfig, globalIgnores } from "eslint/config";
 
 export default defineConfig([
-	globalIgnores(["dist"]),
+	globalIgnores(["dist", ".claude"]),
 	// Script files run in Node.js — give them Node globals (process, Buffer, etc.)
 	{
 		files: ["scripts/**/*.js"],
@@ -17,7 +17,7 @@ export default defineConfig([
 	},
 	// API routes run in Vercel Node.js — give them Node globals (process, Buffer, etc.)
 	{
-		files: ["api/**/*.js"],
+		files: ["api/**/*.js", "server/**/*.js"],
 		languageOptions: {
 			globals: { ...globals.node },
 		},

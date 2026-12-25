@@ -175,6 +175,17 @@ export async function signOut() {
 }
 
 /**
+ * Get a short-lived token that proves to our server who is signed in.
+ * Firebase refreshes it automatically when it's close to expiring.
+ */
+export async function getIdToken() {
+	if (!auth.currentUser) {
+		throw new Error("You must be signed in to upgrade.");
+	}
+	return auth.currentUser.getIdToken();
+}
+
+/**
  * Listen to authentication state changes
  *
  * Firebase automatically detects when users sign in/out, even across tabs.
