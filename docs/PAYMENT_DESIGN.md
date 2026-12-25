@@ -1,6 +1,6 @@
 # Payment design: from Unlock to premium
 
-Status: **built and tested in test mode** (December 25, 2026). Live once this is on `main`.
+Status: **live** since December 25, 2026. Tested in Stripe's test mode, then with one real purchase.
 
 ## The rules
 
@@ -126,8 +126,8 @@ In the browser: paid in one tab, then tried to pay again in a second tab that wa
 Risk: **moderate**. It changes live checkout, but not game code, existing premium users or the Firestore rules.
 
 1. Build on a branch and run all the tests above. Done.
-2. Add the extra event in Stripe's webhook settings.
-3. Merge, which deploys. Check the live site up to Stripe's payment page without paying.
+2. Add the extra event in Stripe's webhook settings. Done.
+3. Merge, which deploys. Check the live site. Done, with one real purchase.
 4. To undo: revert the merge. Leftover `checkouts` records are harmless.
 
 Someone with the game already open during the deploy will get an error on Unlock until they reload.
