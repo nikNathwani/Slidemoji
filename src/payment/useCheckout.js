@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { useAuth } from "../auth/useAuth";
+import { requestCheckoutUrl } from "./checkoutRequest";
 
 /**
  * useCheckout - initiates a Stripe Checkout session for the premium upgrade.
  *
  * Usage:
- *   const { startCheckout, isLoading, error } = useCheckout();
- *   <button onClick={startCheckout} disabled={isLoading}>Go Premium</button>
+ *   const { startCheckout, isRedirecting, error } = useCheckout();
+ *   <button onClick={startCheckout} disabled={isRedirecting}>Go Premium</button>
  *
  * Flow:
  *   1. POST /api/create-checkout-session with the user's Firebase UID
+ *      (see checkoutRequest.js for how a retry avoids a second session)
  *   2. Receive the Stripe Checkout URL
  *   3. Redirect the user to Stripe's hosted checkout page
  *   4. After payment, Stripe calls /api/stripe-webhook
@@ -33,39 +35,13 @@ export function useCheckout() {
 		setError(null);
 
 		try {
-			// Generated once per checkout attempt and passed through to Stripe as
-			// the idempotency key, so a retried/duplicated request can't create a
-			// second Checkout Session for the same attempt.
-			const checkoutRequestId = crypto.randomUUID();
-
-			const res = await fetch("/api/create-checkout-session", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					uid: user.uid,
-					returnUrl: window.location.origin,
-					checkoutRequestId,
-				}),
-			});
-
-			// Parse JSON safely — a non-JSON response (e.g. 404 from Vite dev server
-			// when API routes aren't served) would otherwise throw an opaque error.
-			let data;
-			try {
-				data = await res.json();
-			} catch {
-				throw new Error(
-					`Server returned an unexpected response (${res.status}). ` +
-						"API routes require 'vercel dev' locally.",
-				);
-			}
-
-			if (!res.ok) {
-				throw new Error(data.error ?? "Checkout failed");
-			}
+			const url = await requestCheckoutUrl(
+				user.uid,
+				window.location.origin,
+			);
 
 			// Redirect to Stripe's hosted checkout page
-			window.location.href = data.url;
+			window.location.href = url;
 		} catch (err) {
 			setError(err.message);
 			setIsRedirecting(false);

@@ -6,7 +6,10 @@ import Stripe from "stripe";
  * Creates a Stripe Checkout session for the premium upgrade.
  * Returns { url } — redirect the user to this URL to complete payment.
  *
- * Body: { uid: string, returnUrl: string }
+ * Body: { uid: string, returnUrl: string, checkoutRequestId: string }
+ *
+ * On failure returns { error }, plus outcomeUnknown: true if Stripe may have
+ * created the session anyway.
  *
  * After successful payment, Stripe calls /api/stripe-webhook which
  * sets isPremium: true on the user's Firestore doc.
@@ -81,17 +84,23 @@ export default async function handler(req, res) {
 				success_url: successUrl.toString(),
 				cancel_url: cancelUrl.toString(),
 			},
-			// Client generates checkoutRequestId once per attempt and resends it on
-			// retry, so a retried request reuses the original session instead of
-			// creating a second one.
+			// The client resends the same checkoutRequestId when it doesn't know
+			// how the last request ended, so Stripe returns the original session
+			// instead of creating a second one. See src/payment/checkoutRequest.js.
 			{ idempotencyKey: checkoutRequestId },
 		);
 
 		return res.status(200).json({ url: session.url });
 	} catch (err) {
 		console.error("Stripe create-checkout-session error:", err.message);
-		return res
-			.status(500)
-			.json({ error: "Failed to create checkout session" });
+		// Stripe's reply never arrived, or (409) the first request with this key
+		// is still running. The client should retry with the same key. Any other
+		// error is Stripe's final answer for this key, so a retry needs a new one.
+		const outcomeUnknown =
+			err.type === "StripeConnectionError" || err.statusCode === 409;
+		return res.status(500).json({
+			error: "Failed to create checkout session",
+			outcomeUnknown,
+		});
 	}
 }
