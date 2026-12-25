@@ -38,7 +38,8 @@ src/
 api/
   create-checkout-session.js
   stripe-webhook.js
-  dev-grant-premium.js
+
+server/              # Code shared by the api/ functions
 
 data/                # Puzzle data sources
 scripts/             # One-off migration/maintenance utilities

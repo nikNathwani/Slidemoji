@@ -1,16 +1,17 @@
 import { useState } from "react";
+import { getIdToken } from "../auth/auth";
 import { useAuth } from "../auth/useAuth";
 
 /**
  * useCheckout - initiates a Stripe Checkout session for the premium upgrade.
  *
  * Usage:
- *   const { startCheckout, isLoading, error } = useCheckout();
- *   <button onClick={startCheckout} disabled={isLoading}>Go Premium</button>
+ *   const { startCheckout, isRedirecting, error } = useCheckout();
+ *   <button onClick={startCheckout} disabled={isRedirecting}>Go Premium</button>
  *
  * Flow:
- *   1. POST /api/create-checkout-session with the user's Firebase UID
- *   2. Receive the Stripe Checkout URL
+ *   1. POST /api/create-checkout-session with proof of who is signed in
+ *   2. Receive the Stripe Checkout URL (the same one if they already started)
  *   3. Redirect the user to Stripe's hosted checkout page
  *   4. After payment, Stripe calls /api/stripe-webhook
  *   5. Webhook sets isPremium: true on the user's Firestore doc
@@ -33,19 +34,9 @@ export function useCheckout() {
 		setError(null);
 
 		try {
-			// Generated once per checkout attempt and passed through to Stripe as
-			// the idempotency key, so a retried/duplicated request can't create a
-			// second Checkout Session for the same attempt.
-			const checkoutRequestId = crypto.randomUUID();
-
 			const res = await fetch("/api/create-checkout-session", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					uid: user.uid,
-					returnUrl: window.location.origin,
-					checkoutRequestId,
-				}),
+				headers: { Authorization: `Bearer ${await getIdToken()}` },
 			});
 
 			// Parse JSON safely — a non-JSON response (e.g. 404 from Vite dev server

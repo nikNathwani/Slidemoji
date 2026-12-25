@@ -38,13 +38,14 @@ initializeApp({ credential: cert(serviceAccount) });
 const db = getFirestore();
 
 const isPremium = !revoke;
-await db
-	.collection("users")
-	.doc(uid)
-	.update({
-		isPremium,
-		premiumGrantedAt: isPremium ? new Date().toISOString() : null,
-	});
+const batch = db.batch();
+batch.update(db.collection("users").doc(uid), {
+	isPremium,
+	premiumGrantedAt: isPremium ? new Date().toISOString() : null,
+});
+// Forget the finished checkout, or a refunded user couldn't buy again.
+if (revoke) batch.delete(db.collection("checkouts").doc(uid));
+await batch.commit();
 
 console.log(`✅ User ${uid} isPremium=${isPremium} (premiumGrantedAt updated)`);
 process.exit(0);
