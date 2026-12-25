@@ -99,6 +99,10 @@ Automated, one or more per rule:
 
 Then the Firestore emulator for the simultaneous case, since a fake database can't prove a transaction works. Last, one complete test-mode purchase from Unlock to an open archive.
 
+## Checking the token without firebase-admin/auth
+
+`firebase-admin/auth` crashes on Vercel: it loads `jwks-rsa`, which fails with `ERR_REQUIRE_ESM`. It works locally, so only the preview deployment showed it. `server/verifyIdToken.js` does the same check with `jose`: Google's signature, this project, not expired.
+
 ## Old code versus new
 
 Each problem replayed on both versions, using the Firestore and sign-in emulators and Stripe's sandbox:

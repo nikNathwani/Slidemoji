@@ -1,5 +1,4 @@
 import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 
 // Shared by the functions in api/. Lives outside api/ because Vercel deploys
@@ -16,11 +15,6 @@ function init() {
 			privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
 		}),
 	});
-}
-
-export function getAdminAuth() {
-	init();
-	return getAuth();
 }
 
 export function getAdminDb() {

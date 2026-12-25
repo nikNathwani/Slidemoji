@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Stripe from "stripe";
-import { getAdminAuth, getAdminDb } from "../server/firebaseAdmin.js";
+import { getAdminDb } from "../server/firebaseAdmin.js";
+import { verifyIdToken } from "../server/verifyIdToken.js";
 
 /**
  * POST /api/create-checkout-session
@@ -56,18 +57,17 @@ export default async function handler(req, res) {
 }
 
 async function getSignedInUid(req) {
-	const auth = getAdminAuth();
 	const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
 
 	let user;
 	try {
-		user = await auth.verifyIdToken(token ?? "");
-	} catch {
+		user = await verifyIdToken(token ?? "");
+	} catch (err) {
+		console.error("[create-checkout-session] Bad token:", err.message);
 		throw new Refusal(401, "Please reload the page and try again.");
 	}
-	// Guests have no linked sign-in method. A purchase on a guest account would
-	// be lost with the browser's data.
-	if (Object.keys(user.firebase?.identities ?? {}).length === 0) {
+	// A purchase on a guest account would be lost with the browser's data.
+	if (user.isGuest) {
 		throw new Refusal(403, "Sign in with Google to unlock the archive.");
 	}
 	return user.uid;

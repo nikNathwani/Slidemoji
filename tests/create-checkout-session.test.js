@@ -10,13 +10,13 @@ const { firebase, stripeApi } = vi.hoisted(() => ({
 
 vi.mock("../server/firebaseAdmin.js", () => ({
 	getAdminDb: () => firebase.store.db,
-	getAdminAuth: () => ({
-		verifyIdToken: async (token) => {
-			const user = firebase.tokens[token];
-			if (!user) throw new Error("invalid token");
-			return user;
-		},
-	}),
+}));
+vi.mock("../server/verifyIdToken.js", () => ({
+	verifyIdToken: async (token) => {
+		const user = firebase.tokens[token];
+		if (!user) throw new Error("invalid token");
+		return user;
+	},
 }));
 
 vi.mock("stripe", async (importOriginal) => {
@@ -126,11 +126,10 @@ describe("create-checkout-session", () => {
 		store = firebase.store = createFakeFirestore();
 		store.docs.set("users/alice", { isPremium: false });
 		store.docs.set("users/bob", { isPremium: false });
-		const google = { identities: { "google.com": ["1"] } };
 		firebase.tokens = {
-			"alice-token": { uid: "alice", firebase: google },
-			"bob-token": { uid: "bob", firebase: google },
-			"guest-token": { uid: "guest", firebase: { identities: {} } },
+			"alice-token": { uid: "alice", isGuest: false },
+			"bob-token": { uid: "bob", isGuest: false },
+			"guest-token": { uid: "guest", isGuest: true },
 		};
 	});
 
