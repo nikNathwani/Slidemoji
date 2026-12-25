@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getIdToken } from "../auth/auth";
 import { useAuth } from "../auth/useAuth";
 
@@ -23,6 +23,16 @@ export function useCheckout() {
 	const { user } = useAuth();
 	const [isRedirecting, setIsRedirecting] = useState(false);
 	const [error, setError] = useState(null);
+
+	// Pressing back from Stripe can restore this page exactly as it was left,
+	// with the button still disabled
+	useEffect(() => {
+		function handlePageShow(event) {
+			if (event.persisted) setIsRedirecting(false);
+		}
+		window.addEventListener("pageshow", handlePageShow);
+		return () => window.removeEventListener("pageshow", handlePageShow);
+	}, []);
 
 	async function startCheckout() {
 		if (!user) {
